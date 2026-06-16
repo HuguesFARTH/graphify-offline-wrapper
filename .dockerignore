@@ -1,0 +1,9 @@
+# Neither graphify nor ollama COPY local files; exclude everything non-essential
+# to shrink the build context.
+.git
+graphify-out
+*.log
+.vscode
+.idea
+*.swp
+__pycache__

@@ -1,0 +1,94 @@
+# Shared graphify config (reused by both modes via YAML anchors)
+x-graphify-env: &graphify-env
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-lfm2.5:8b-a1b-q4_K_M}
+  OLLAMA_API_KEY: "local"   # local Ollama ignores it, but graphify requires a non-empty value
+
+x-graphify-base: &graphify-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: graphify-local:latest
+  working_dir: /workspace
+  environment:
+    <<: *graphify-env
+  volumes:
+    - ${REPO_PATH:-/tmp/empty}:/workspace/repo:ro
+    - ${OUTPUT_PATH:-./graphify-out}:/workspace/graphify-out
+
+services:
+  # === DOCKER MODE (default): ollama containerized, graphify isolated ===
+
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "true"
+    volumes:
+      - ollama-cache:/root/.ollama
+    networks:
+      - backend      # talks to graphify / ollama-pull
+      - egress       # internet access for model pull - ollama ONLY
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Pull the model once (offline-safe after first pull)
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-lfm2.5:8b-a1b-q4_K_M}
+    networks:
+      - backend       # reach ollama server only - no egress
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'ollama list | grep -q "$$OLLAMA_MODEL" || ollama pull "$$OLLAMA_MODEL"'
+    restart: "no"
+
+  # graphify DOCKER MODE - isolated from internet
+  graphify:
+    <<: *graphify-base
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    environment:
+      <<: *graphify-env
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+    networks:
+      - backend       # backend only -> no internet access
+
+  # === HOST MODE (bypass): use host Ollama. Enable: USE_HOST_OLLAMA=1 ./graphify-analyze.sh <repo> ===
+  graphify-host:
+    <<: *graphify-base
+    environment:
+      <<: *graphify-env
+      OLLAMA_BASE_URL: http://${HOST_OLLAMA:-host.docker.internal}:11434/v1
+    networks:
+      - hostnet       # bridge to reach the host; NOT isolated in this mode
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  backend:
+    driver: bridge
+    internal: true    # no internet egress
+  egress:
+    driver: bridge    # internet access - ollama only
+  hostnet:
+    driver: bridge    # host-mode bypass - not isolated
+
+volumes:
+  ollama-cache:

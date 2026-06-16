@@ -1,0 +1,25 @@
+# Graphify output
+graphify-out/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+
+# Docker
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Benchmark cache (regenerable, hundreds of AST JSON files)
+benchmarks/*/cache/
+benchmarks/*/.graphify_*
+benchmarks/*/manifest.json
+
+# Benchmark graph data (7MB each, regenerable via graphify extract)
+benchmarks/*/graph.json
+.token
